@@ -67,7 +67,11 @@ namespace LowoUN.Camera {
         }
 
         void Start () {
-            fadeMaterial = CreateFadeMaterial (hdrMaterial ? hdrMaterial : lowMaterial);
+            Material template = hdrMaterial;
+            if (!template)
+                template = lowMaterial;
+
+            fadeMaterial = CreateFadeMaterial (template);
             if (!fadeMaterial) {
                 Debug.LogError ("[CameraOcclusion] No fade material template assigned.", this);
                 enabled = false;
