@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using LowoUN.Util;
-using Sirenix.OdinInspector;
 using UnityEngine;
 
 namespace LowoUN.Camera {
@@ -13,13 +12,16 @@ namespace LowoUN.Camera {
     }
 
     public class CameraOcclusionMgr : MonoBehaviour {
-        [LabelText ("是否开启测试"), SerializeField] private bool isOpenTest;
+        [SerializeField, Tooltip ("Draws occlusion debug rays while playing in the Editor.")]
+        private bool isOpenTest;
 
         [SerializeField]
         Transform character;
 
         [SerializeField]
         float maxDistance = 100f;
+        [SerializeField, Tooltip ("Ray origin offset above the character pivot.")]
+        float characterHeightOffset = 0.8f;
         [SerializeField]
         LayerMask groundLayer;
         [SerializeField]
@@ -37,9 +39,9 @@ namespace LowoUN.Camera {
         int hit_specs_count;
         List<Renderer> meshRenderers_specs;
 
-        [SerializeField, LabelText ("HDR虚化材质")]
+        [SerializeField, Tooltip ("Fade material template used for the runtime fade material.")]
         Material hdrMaterial;
-        [SerializeField, LabelText ("低配虚化材质")]
+        [SerializeField, Tooltip ("Optional low-quality fade material template.")]
         Material lowMaterial;
 
         Material targetMaterial;
@@ -63,10 +65,6 @@ namespace LowoUN.Camera {
             //     targetMaterial = lowMaterial;
             // else
             targetMaterial = hdrMaterial;
-
-            characterToCameraVec = this.transform.position - character.position;
-            // raydir_specs = -transform.forward; xxx
-            raydir_specs = characterToCameraVec.normalized;
         }
 
         // 起点偏移
@@ -88,36 +86,38 @@ namespace LowoUN.Camera {
             Debug.DrawRay (rayStart, characterToCameraVec, Color.green, 0.1f);
         }
 
-        void FixedUpdate () {
-            if (character == null) {
-                Debug.LogError ("no character");
+        void LateUpdate () {
+            if (!character)
                 return;
-            }
 
             // TEST 测量 角色到摄像机的距离
             // var maxdist = Vector3.Distance(transform.position,character.position);
             // UnityEngine.Debug.Log($"check maxDistance:{maxdist}");
 
-            rayStart = character.position; // + roleHightHalf;
-            // raydir_specs = -transform.forward;
+            rayStart = character.position + Vector3.up * characterHeightOffset;
+            characterToCameraVec = transform.position - rayStart;
+            if (characterToCameraVec.sqrMagnitude <= 0.0001f)
+                return;
+            raydir_specs = characterToCameraVec.normalized;
+            float rayDistance = Mathf.Min (maxDistance, characterToCameraVec.magnitude);
 
             ShowDebugRay ();
 
-            if (Physics.Raycast (rayStart, raydir_specs, out hit_wall, maxDistance, wallLayer)) {
+            if (Physics.Raycast (rayStart, raydir_specs, out hit_wall, rayDistance, wallLayer)) {
                 if (isOpenTest) {
                     Debug.DrawRay (rayStart, raydir_specs * hit_wall.distance, Color.red, 0.1f);
                     Debug.Log ($"CameraObstacleChecker --> wall Layer 检测到遮挡 hit:{hit_wall.transform}");
                 }
             }
 
-            if (Physics.Raycast (rayStart, raydir_specs, out hit_ground, maxDistance, groundLayer)) {
+            if (Physics.Raycast (rayStart, raydir_specs, out hit_ground, rayDistance, groundLayer)) {
                 if (isOpenTest) {
                     Debug.DrawRay (rayStart, raydir_specs * hit_ground.distance, Color.red, 0.1f);
                     Debug.Log ($"CameraObstacleChecker --> ground Layer 检测到遮挡 hit:{hit_ground.transform}");
                 }
             }
 
-            if (Physics.Raycast (rayStart, raydir_specs, out hit_obstacle, maxDistance, obstacleLayer)) {
+            if (Physics.Raycast (rayStart, raydir_specs, out hit_obstacle, rayDistance, obstacleLayer)) {
                 if (isOpenTest) {
                     Debug.DrawRay (rayStart, raydir_specs * hit_obstacle.distance, Color.red, 0.1f);
                     Debug.Log ($"CameraObstacleChecker --> obstacle Layer 检测到遮挡 hit:{hit_obstacle.transform}");
@@ -128,7 +128,7 @@ namespace LowoUN.Camera {
                 rayStart,
                 raydir_specs,
                 hit_specs,
-                maxDistance,
+                rayDistance,
                 specLayer
             );
 
