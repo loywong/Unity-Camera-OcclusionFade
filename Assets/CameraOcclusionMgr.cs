@@ -43,7 +43,10 @@ namespace LowoUN.Camera {
         Material hdrMaterial;
         [SerializeField, Tooltip ("Optional low-quality fade material template.")]
         Material lowMaterial;
+        [SerializeField, Range (0f, 1f), Tooltip ("Opacity of an occluded object.")]
+        float occludedAlpha = 0.35f;
 
+        Material fadeMaterial;
         Material targetMaterial;
         Dictionary<Renderer, Material[]> allwalls = new ();
         Dictionary<Renderer, Material[]> allgrounds = new ();
@@ -60,11 +63,39 @@ namespace LowoUN.Camera {
         }
 
         void Start () {
-            // 性能分档处理
-            // if (Camera.main.allowHDR)
-            //     targetMaterial = lowMaterial;
-            // else
-            targetMaterial = hdrMaterial;
+            fadeMaterial = CreateFadeMaterial (hdrMaterial ? hdrMaterial : lowMaterial);
+            if (!fadeMaterial) {
+                Debug.LogError ("[CameraOcclusion] No fade material template assigned.", this);
+                enabled = false;
+                return;
+            }
+
+            Color tint = fadeMaterial.HasProperty ("_BaseColor") ? fadeMaterial.GetColor ("_BaseColor") : fadeMaterial.color;
+            tint.a = occludedAlpha;
+            if (fadeMaterial.HasProperty ("_BaseColor"))
+                fadeMaterial.SetColor ("_BaseColor", tint);
+            else
+                fadeMaterial.color = tint;
+
+            targetMaterial = fadeMaterial;
+        }
+
+        static Material CreateFadeMaterial (Material template) {
+            if (!template)
+                return null;
+
+            // URP Lit is opaque by default; recreate it as an alpha-blended transparent material for the fade.
+            Material material = new Material (template);
+            material.name = template.name + " (Runtime Fade)";
+            material.SetFloat ("_Surface", 1f);
+            material.SetFloat ("_Blend", 0f);
+            material.SetFloat ("_SrcBlend", (float)UnityEngine.Rendering.BlendMode.SrcAlpha);
+            material.SetFloat ("_DstBlend", (float)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+            material.SetFloat ("_ZWrite", 0f);
+            material.EnableKeyword ("_SURFACE_TYPE_TRANSPARENT");
+            material.SetOverrideTag ("RenderType", "Transparent");
+            material.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
+            return material;
         }
 
         // 起点偏移
