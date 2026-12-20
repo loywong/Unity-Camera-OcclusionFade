@@ -225,6 +225,10 @@ namespace LowoUN.Camera {
             if (!state.renderer)
                 return;
 
+            // Defensive: some Unity flows (e.g. domain reload disabled) can reach this before Awake.
+            if (fadeBlock == null)
+                fadeBlock = new MaterialPropertyBlock ();
+
             Texture baseMap = null;
             Color color = Color.white;
             var source = state.sourceMaterial;
