@@ -45,7 +45,9 @@ namespace LowoUN.Camera {
         MaterialPropertyBlock fadeBlock;
 
         const int MaxOcclusionHits = 16;
+        const float RayOriginProbeRadius = 0.05f;
         RaycastHit[] occlusionHits;
+        Collider[] overlapColliders;
         Vector3 rayStart;
         Vector3 raydir_specs;
         Vector3 characterToCameraVec;
@@ -60,6 +62,7 @@ namespace LowoUN.Camera {
 
         void Awake () {
             occlusionHits = new RaycastHit[MaxOcclusionHits];
+            overlapColliders = new Collider[MaxOcclusionHits];
             fadeBlock = new MaterialPropertyBlock ();
 
 #if !UNITY_EDITOR
@@ -134,6 +137,26 @@ namespace LowoUN.Camera {
                 if (isOpenTest)
                     Debug.DrawRay (rayStart, raydir_specs * hit.distance, Color.red, 0f);
                 AddOccluders (hit.transform);
+            }
+
+            // Physics.Raycast ignores colliders when the ray starts inside them (e.g. the character
+            // penetrates an obstacle), so probe the ray origin for overlapping colliders as well.
+            int overlapCount = Physics.OverlapSphereNonAlloc (
+                rayStart,
+                RayOriginProbeRadius,
+                overlapColliders,
+                occlusionMask,
+                QueryTriggerInteraction.Ignore
+            );
+
+            for (int i = 0; i < overlapCount; i++) {
+                var hitCollider = overlapColliders[i];
+                if (!hitCollider)
+                    continue;
+
+                if (isOpenTest)
+                    Debug.DrawRay (rayStart, Vector3.up * RayOriginProbeRadius, Color.yellow, 0f);
+                AddOccluders (hitCollider.transform);
             }
 
             UpdateOccluders (Time.deltaTime);
