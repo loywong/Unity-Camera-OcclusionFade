@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 
@@ -32,6 +33,9 @@ namespace LowoUN.Camera {
         float occludedAlpha = 0.35f;
         [SerializeField, Min (0f), Tooltip ("Fade in/out duration in seconds.")]
         float fadeDuration = 0.15f;
+
+        /// <summary>Optional host hook, e.g. disable detection while the character is dead or in a result screen.</summary>
+        public Func<bool> CanCheckObstacle { get; set; } = () => true;
 
         Material fadeMaterial;
 
@@ -89,7 +93,7 @@ namespace LowoUN.Camera {
         }
 
         void LateUpdate () {
-            if (!character) {
+            if (!character || (CanCheckObstacle != null && !CanCheckObstacle ())) {
                 RecoverAll ();
                 return;
             }
@@ -139,7 +143,7 @@ namespace LowoUN.Camera {
             if (!hitTransform)
                 return;
 
-            var occluder = hitTransform.GetComponent<CameraOcclusionObjs> ();
+            var occluder = hitTransform.GetComponentInParent<CameraOcclusionObjs> ();
             if (!occluder)
                 return;
 
@@ -236,10 +240,21 @@ namespace LowoUN.Camera {
             state.renderer.SetPropertyBlock (fadeBlock);
         }
 
+        void OnDisable () {
+            RecoverAll ();
+        }
+
+        void OnDestroy () {
+            RecoverAll ();
+            if (fadeMaterial)
+                Destroy (fadeMaterial);
+        }
+
         void RecoverAll () {
             foreach (var state in occluders.Values)
                 RestoreOccluder (state);
             occluders.Clear ();
+            currentOccluders.Clear ();
         }
 
         void RestoreOccluder (OccluderState state) {
