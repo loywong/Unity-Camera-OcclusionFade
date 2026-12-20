@@ -40,12 +40,8 @@ namespace LowoUN.Camera {
         readonly List<OccluderState> statesToRemove = new ();
         readonly MaterialPropertyBlock fadeBlock = new ();
 
-        RaycastHit hit_ground;
-        RaycastHit hit_wall;
-        RaycastHit hit_obstacle;
-        RaycastHit[] hit_specs;
-        int hit_specs_count;
-
+        const int MaxOcclusionHits = 16;
+        RaycastHit[] occlusionHits;
         Vector3 rayStart;
         Vector3 raydir_specs;
         Vector3 characterToCameraVec;
@@ -59,7 +55,7 @@ namespace LowoUN.Camera {
         }
 
         void Awake () {
-            hit_specs = new RaycastHit[8];
+            occlusionHits = new RaycastHit[MaxOcclusionHits];
 
 #if !UNITY_EDITOR
             isOpenTest = false;
@@ -111,40 +107,24 @@ namespace LowoUN.Camera {
             ShowDebugRay ();
             currentOccluders.Clear ();
 
-            if (Physics.Raycast (rayStart, raydir_specs, out hit_wall, rayDistance, wallLayer)) {
-                if (isOpenTest)
-                    Debug.DrawRay (rayStart, raydir_specs * hit_wall.distance, Color.red, 0f);
-                AddOccluders (hit_wall.transform);
-            }
-
-            if (Physics.Raycast (rayStart, raydir_specs, out hit_ground, rayDistance, groundLayer)) {
-                if (isOpenTest)
-                    Debug.DrawRay (rayStart, raydir_specs * hit_ground.distance, Color.red, 0f);
-                AddOccluders (hit_ground.transform);
-            }
-
-            if (Physics.Raycast (rayStart, raydir_specs, out hit_obstacle, rayDistance, obstacleLayer)) {
-                if (isOpenTest)
-                    Debug.DrawRay (rayStart, raydir_specs * hit_obstacle.distance, Color.red, 0f);
-                AddOccluders (hit_obstacle.transform);
-            }
-
-            hit_specs_count = Physics.RaycastNonAlloc (
+            int occlusionMask = groundLayer.value | wallLayer.value | obstacleLayer.value | specLayer.value;
+            int hitCount = Physics.RaycastNonAlloc (
                 rayStart,
                 raydir_specs,
-                hit_specs,
+                occlusionHits,
                 rayDistance,
-                specLayer
+                occlusionMask,
+                QueryTriggerInteraction.Ignore
             );
 
-            for (int i = 0; i < hit_specs_count; i++) {
-                Transform hitTransform = hit_specs[i].transform;
-                if (!hitTransform)
+            for (int i = 0; i < hitCount; i++) {
+                var hit = occlusionHits[i];
+                if (!hit.transform)
                     continue;
 
                 if (isOpenTest)
-                    Debug.DrawRay (rayStart, raydir_specs * hit_specs[i].distance, Color.red, 0f);
-                AddOccluders (hitTransform);
+                    Debug.DrawRay (rayStart, raydir_specs * hit.distance, Color.red, 0f);
+                AddOccluders (hit.transform);
             }
 
             UpdateOccluders (Time.deltaTime);
