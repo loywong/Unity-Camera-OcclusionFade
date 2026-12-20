@@ -42,7 +42,7 @@ namespace LowoUN.Camera {
         readonly Dictionary<Renderer, OccluderState> occluders = new ();
         readonly HashSet<Renderer> currentOccluders = new ();
         readonly List<OccluderState> statesToRemove = new ();
-        readonly MaterialPropertyBlock fadeBlock = new ();
+        MaterialPropertyBlock fadeBlock;
 
         const int MaxOcclusionHits = 16;
         RaycastHit[] occlusionHits;
@@ -60,6 +60,7 @@ namespace LowoUN.Camera {
 
         void Awake () {
             occlusionHits = new RaycastHit[MaxOcclusionHits];
+            fadeBlock = new MaterialPropertyBlock ();
 
 #if !UNITY_EDITOR
             isOpenTest = false;
