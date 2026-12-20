@@ -256,6 +256,7 @@ MonoBehaviour:
   isOpenTest: 1
   character: {fileID: 1287015176}
   maxDistance: 1000
+  characterHeightOffset: 0.8
   groundLayer:
     serializedVersion: 2
     m_Bits: 256
@@ -270,6 +271,8 @@ MonoBehaviour:
     m_Bits: 0
   hdrMaterial: {fileID: 2100000, guid: 3ea8045e6f4c6194fa416168c384b294, type: 2}
   lowMaterial: {fileID: 0}
+  occludedAlpha: 0.35
+  fadeDuration: 0.15
 --- !u!1 &348297676
 GameObject:
   m_ObjectHideFlags: 0

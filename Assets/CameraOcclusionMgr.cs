@@ -1,27 +1,20 @@
 using System.Collections.Generic;
-using LowoUN.Util;
 using UnityEngine;
 
 namespace LowoUN.Camera {
-    enum ModelDeVICheckerLayerType : byte {
-        NONE = 0,
-        Wall,
-        Ground,
-        Obstacle,
-        ModelDeVIChecker,
-    }
-
     public class CameraOcclusionMgr : MonoBehaviour {
         [SerializeField, Tooltip ("Draws occlusion debug rays while playing in the Editor.")]
-        private bool isOpenTest;
+        bool isOpenTest;
 
         [SerializeField]
         Transform character;
 
         [SerializeField]
         float maxDistance = 100f;
+
         [SerializeField, Tooltip ("Ray origin offset above the character pivot.")]
         float characterHeightOffset = 0.8f;
+
         [SerializeField]
         LayerMask groundLayer;
         [SerializeField]
@@ -29,15 +22,7 @@ namespace LowoUN.Camera {
         [SerializeField]
         LayerMask obstacleLayer;
         [SerializeField]
-        LayerMask specLayer; // 专用层 抽象层
-
-        RaycastHit hit_ground;
-        RaycastHit hit_wall;
-        RaycastHit hit_obstacle;
-        // 可能交叉在一起，需要同时检测多个
-        RaycastHit[] hit_specs; // = new RaycastHit[8]; // 预分配数组 
-        int hit_specs_count;
-        List<Renderer> meshRenderers_specs;
+        LayerMask specLayer; // special abstract layer
 
         [SerializeField, Tooltip ("Fade material template used for the runtime fade material.")]
         Material hdrMaterial;
@@ -45,17 +30,36 @@ namespace LowoUN.Camera {
         Material lowMaterial;
         [SerializeField, Range (0f, 1f), Tooltip ("Opacity of an occluded object.")]
         float occludedAlpha = 0.35f;
+        [SerializeField, Min (0f), Tooltip ("Fade in/out duration in seconds.")]
+        float fadeDuration = 0.15f;
 
         Material fadeMaterial;
-        Material targetMaterial;
-        Dictionary<Renderer, Material[]> allwalls = new ();
-        Dictionary<Renderer, Material[]> allgrounds = new ();
-        Dictionary<Renderer, Material[]> allobstacles = new ();
-        Dictionary<Renderer, Material[]> allSpecs = new ();
+
+        readonly Dictionary<Renderer, OccluderState> occluders = new ();
+        readonly HashSet<Renderer> currentOccluders = new ();
+        readonly List<OccluderState> statesToRemove = new ();
+        readonly MaterialPropertyBlock fadeBlock = new ();
+
+        RaycastHit hit_ground;
+        RaycastHit hit_wall;
+        RaycastHit hit_obstacle;
+        RaycastHit[] hit_specs;
+        int hit_specs_count;
+
+        Vector3 rayStart;
+        Vector3 raydir_specs;
+        Vector3 characterToCameraVec;
+
+        sealed class OccluderState {
+            public Renderer renderer;
+            public Material[] originalMaterials;
+            public Material[] fadeMaterials;
+            public Material sourceMaterial;
+            public float fade = 1f;
+        }
 
         void Awake () {
-            hit_specs = new RaycastHit[8]; // 预分配数组
-            meshRenderers_specs = new List<Renderer> ();
+            hit_specs = new RaycastHit[8];
 
 #if !UNITY_EDITOR
             isOpenTest = false;
@@ -67,17 +71,7 @@ namespace LowoUN.Camera {
             if (!fadeMaterial) {
                 Debug.LogError ("[CameraOcclusion] No fade material template assigned.", this);
                 enabled = false;
-                return;
             }
-
-            Color tint = fadeMaterial.HasProperty ("_BaseColor") ? fadeMaterial.GetColor ("_BaseColor") : fadeMaterial.color;
-            tint.a = occludedAlpha;
-            if (fadeMaterial.HasProperty ("_BaseColor"))
-                fadeMaterial.SetColor ("_BaseColor", tint);
-            else
-                fadeMaterial.color = tint;
-
-            targetMaterial = fadeMaterial;
         }
 
         static Material CreateFadeMaterial (Material template) {
@@ -98,61 +92,41 @@ namespace LowoUN.Camera {
             return material;
         }
 
-        // 起点偏移
-        Vector3 rayStart;
-        Vector3 raydir_specs;
-        // readonly Vector3 roleHightHalf = new Vector3 (0, 0.8f, 0);
-
-        // 相对是固定距离
-        Vector3 characterToCameraVec;
-
-        void ShowDebugRay () {
-            if (!isOpenTest)
-                return;
-
-            if (hit_ground.transform != null || hit_wall.transform != null || hit_obstacle.transform != null) //||(hit_specs!=null&&hit_specs.Length>0)
-                // Debug.DrawRay (rayStart, characterToCameraVec, Color.red, 0.1f);
-                return;
-
-            Debug.DrawRay (rayStart, characterToCameraVec, Color.green, 0.1f);
-        }
-
         void LateUpdate () {
-            if (!character)
+            if (!character) {
+                RecoverAll ();
                 return;
-
-            // TEST 测量 角色到摄像机的距离
-            // var maxdist = Vector3.Distance(transform.position,character.position);
-            // UnityEngine.Debug.Log($"check maxDistance:{maxdist}");
+            }
 
             rayStart = character.position + Vector3.up * characterHeightOffset;
             characterToCameraVec = transform.position - rayStart;
-            if (characterToCameraVec.sqrMagnitude <= 0.0001f)
+            if (characterToCameraVec.sqrMagnitude <= 0.0001f) {
+                RecoverAll ();
                 return;
+            }
+
             raydir_specs = characterToCameraVec.normalized;
             float rayDistance = Mathf.Min (maxDistance, characterToCameraVec.magnitude);
 
             ShowDebugRay ();
+            currentOccluders.Clear ();
 
             if (Physics.Raycast (rayStart, raydir_specs, out hit_wall, rayDistance, wallLayer)) {
-                if (isOpenTest) {
-                    Debug.DrawRay (rayStart, raydir_specs * hit_wall.distance, Color.red, 0.1f);
-                    Debug.Log ($"CameraObstacleChecker --> wall Layer 检测到遮挡 hit:{hit_wall.transform}");
-                }
+                if (isOpenTest)
+                    Debug.DrawRay (rayStart, raydir_specs * hit_wall.distance, Color.red, 0f);
+                AddOccluders (hit_wall.transform);
             }
 
             if (Physics.Raycast (rayStart, raydir_specs, out hit_ground, rayDistance, groundLayer)) {
-                if (isOpenTest) {
-                    Debug.DrawRay (rayStart, raydir_specs * hit_ground.distance, Color.red, 0.1f);
-                    Debug.Log ($"CameraObstacleChecker --> ground Layer 检测到遮挡 hit:{hit_ground.transform}");
-                }
+                if (isOpenTest)
+                    Debug.DrawRay (rayStart, raydir_specs * hit_ground.distance, Color.red, 0f);
+                AddOccluders (hit_ground.transform);
             }
 
             if (Physics.Raycast (rayStart, raydir_specs, out hit_obstacle, rayDistance, obstacleLayer)) {
-                if (isOpenTest) {
-                    Debug.DrawRay (rayStart, raydir_specs * hit_obstacle.distance, Color.red, 0.1f);
-                    Debug.Log ($"CameraObstacleChecker --> obstacle Layer 检测到遮挡 hit:{hit_obstacle.transform}");
-                }
+                if (isOpenTest)
+                    Debug.DrawRay (rayStart, raydir_specs * hit_obstacle.distance, Color.red, 0f);
+                AddOccluders (hit_obstacle.transform);
             }
 
             hit_specs_count = Physics.RaycastNonAlloc (
@@ -163,142 +137,137 @@ namespace LowoUN.Camera {
                 specLayer
             );
 
-#if UNITY_EDITOR
-            if (isOpenTest) {
-                for (int i = 0; i < hit_specs_count; i++) {
-                    Debug.Log ($"CameraObstacleChecker --> specs Layer 检测到遮挡 index:{i} - {hit_specs[i].collider.name}");
-                }
-                Debug.Log ($"hit_wall:{hit_wall.transform},hit_ground:{hit_ground.transform},hit_obstacle:{hit_obstacle.transform}");
-            }
-#endif
-
-            if (hit_wall.transform != null) {
-                var obstacleRenderers = hit_wall.transform.GetComponent<CameraOcclusionObjs> ();
-                if (obstacleRenderers != null) {
-                    var meshRenderers = obstacleRenderers.BindRenderers;
-                    if (meshRenderers.IsValid ()) {
-                        ChangeObstacleTransparency (meshRenderers, ModelDeVICheckerLayerType.Wall);
-                    } else Debug.Log ("遮挡对象未绑定渲染对象");
-                } else { Debug.Log ("遮挡对象未添加绑定渲染对象的组件"); }
-            } else RecoverAllWalls ();
-
-            if (hit_ground.transform != null) {
-                var obstacleRenderers = hit_ground.transform.GetComponent<CameraOcclusionObjs> ();
-                if (obstacleRenderers != null) {
-                    var meshRenderers = obstacleRenderers.BindRenderers;
-                    if (meshRenderers.IsValid ()) {
-                        ChangeObstacleTransparency (meshRenderers, ModelDeVICheckerLayerType.Ground);
-                    } else Debug.Log ("遮挡对象未绑定渲染对象");
-                } else { Debug.Log ("遮挡对象未添加绑定渲染对象的组件"); }
-            } else RecoverAllGrounds ();
-
-            if (hit_obstacle.transform != null) {
-                var obstacleRenderers = hit_obstacle.transform.GetComponent<CameraOcclusionObjs> ();
-                if (obstacleRenderers != null) {
-                    var meshRenderers = obstacleRenderers.BindRenderers;
-                    if (meshRenderers.IsValid ()) {
-                        ChangeObstacleTransparency (meshRenderers, ModelDeVICheckerLayerType.Obstacle);
-                    } else Debug.Log ("遮挡对象未绑定渲染对象");
-                } else { Debug.Log ("遮挡对象未添加绑定渲染对象的组件"); }
-            } else RecoverAllObss ();
-
-            meshRenderers_specs.Clear ();
-            RecoverAllSpecs ();
             for (int i = 0; i < hit_specs_count; i++) {
-                var hit_spec = hit_specs[i];
-                if (hit_spec.transform != null) {
-                    var obstacleRenderers = hit_spec.transform.GetComponent<CameraOcclusionObjs> ();
-                    if (obstacleRenderers != null) {
-                        var meshRenderers = obstacleRenderers.BindRenderers;
-                        if (meshRenderers.IsValid ()) {
-                            meshRenderers_specs.AddRange (meshRenderers);
-                            // ChangeObstacleTransparency (meshRenderers, ModelDeVICheckerLayerType.ModelDeVIChecker);
-                        } else Debug.Log ("遮挡对象未绑定渲染对象");
-                    } else { Debug.Log ("遮挡对象未添加绑定渲染对象的组件"); }
-                }
+                Transform hitTransform = hit_specs[i].transform;
+                if (!hitTransform)
+                    continue;
+
+                if (isOpenTest)
+                    Debug.DrawRay (rayStart, raydir_specs * hit_specs[i].distance, Color.red, 0f);
+                AddOccluders (hitTransform);
             }
 
-            if (meshRenderers_specs.IsValid ())
-                ChangeObstacleTransparency (meshRenderers_specs, ModelDeVICheckerLayerType.ModelDeVIChecker);
+            UpdateOccluders (Time.deltaTime);
         }
 
-        void RecoverAllWalls () {
-            foreach (var item in allwalls) {
-                if (item.Key is MeshRenderer mr)
-                    mr.materials = item.Value;
-                else if (item.Key is SkinnedMeshRenderer smr)
-                    smr.materials = item.Value;
-            }
-            allwalls.Clear ();
-        }
-        void RecoverAllGrounds () {
-            // Debug.Log($"allgrounds:{allgrounds.Count}");
-            foreach (var item in allgrounds) {
-                if (item.Key is MeshRenderer mr)
-                    mr.materials = item.Value;
-                else if (item.Key is SkinnedMeshRenderer smr)
-                    smr.materials = item.Value;
-            }
-
-            allgrounds.Clear ();
-        }
-        void RecoverAllObss () {
-            foreach (var item in allobstacles) {
-                if (item.Key is MeshRenderer mr)
-                    mr.materials = item.Value;
-                else if (item.Key is SkinnedMeshRenderer smr)
-                    smr.materials = item.Value;
-            }
-            allobstacles.Clear ();
-        }
-        void RecoverAllSpecs () {
-            foreach (var item in allSpecs) {
-                if (item.Key is MeshRenderer mr)
-                    mr.materials = item.Value;
-                else if (item.Key is SkinnedMeshRenderer smr)
-                    smr.materials = item.Value;
-            }
-            allSpecs.Clear ();
+        void ShowDebugRay () {
+            if (isOpenTest)
+                Debug.DrawRay (rayStart, characterToCameraVec, Color.green, 0f);
         }
 
-        List<Material> itemMats = new ();
-        void ChangeObstacleTransparency (List<Renderer> objs, ModelDeVICheckerLayerType layerType) {
-            if (objs.IsNotValid ())
+        void AddOccluders (Transform hitTransform) {
+            if (!hitTransform)
                 return;
 
-            foreach (var item in objs) {
-                if (item == null || item.materials == null || item.materials.Length == 0)
-                    continue;
+            var occluder = hitTransform.GetComponent<CameraOcclusionObjs> ();
+            if (!occluder)
+                return;
 
-                if (layerType == ModelDeVICheckerLayerType.Wall && allwalls.ContainsKey (item))
-                    continue;
-                if (layerType == ModelDeVICheckerLayerType.Ground && allgrounds.ContainsKey (item))
-                    continue;
-                if (layerType == ModelDeVICheckerLayerType.Obstacle && allobstacles.ContainsKey (item))
-                    continue;
-                if (layerType == ModelDeVICheckerLayerType.ModelDeVIChecker && allSpecs.ContainsKey (item))
-                    continue;
+            var bindRenderers = occluder.BindRenderers;
+            if (bindRenderers == null)
+                return;
 
-                if (item is MeshRenderer or SkinnedMeshRenderer) {
-                    if (layerType == ModelDeVICheckerLayerType.Wall) {
-                        allwalls[item] = item.materials;
-                    } else if (layerType == ModelDeVICheckerLayerType.Ground) {
-                        allgrounds[item] = item.materials;
-                    } else if (layerType == ModelDeVICheckerLayerType.Obstacle) {
-                        allobstacles[item] = item.materials;
-                    } else if (layerType == ModelDeVICheckerLayerType.ModelDeVIChecker) {
-                        allSpecs[item] = item.materials;
-                    }
-
-                    if (item.materials != null && item.materials.Length > 0) {
-                        itemMats.Clear ();
-                        for (int i = 0; i < item.materials.Length; i++) {
-                            itemMats.Add (targetMaterial);
-                        }
-                        item.materials = itemMats.ToArray ();
-                    }
-                }
+            for (int i = 0; i < bindRenderers.Count; i++) {
+                var renderer = bindRenderers[i];
+                if (renderer)
+                    currentOccluders.Add (renderer);
             }
+        }
+
+        void UpdateOccluders (float deltaTime) {
+            if (!fadeMaterial)
+                return;
+
+            foreach (var renderer in currentOccluders) {
+                if (!renderer || occluders.ContainsKey (renderer))
+                    continue;
+                RegisterOccluder (renderer);
+            }
+
+            float fadeStep = fadeDuration > 0.0001f ? deltaTime / fadeDuration : 1f;
+            statesToRemove.Clear ();
+
+            foreach (var item in occluders) {
+                var state = item.Value;
+                if (!state.renderer) {
+                    statesToRemove.Add (state);
+                    continue;
+                }
+
+                bool isOccluded = currentOccluders.Contains (state.renderer);
+                float target = isOccluded ? occludedAlpha : 1f;
+                state.fade = Mathf.MoveTowards (state.fade, target, fadeStep);
+
+                if (!isOccluded && state.fade >= 1f) {
+                    statesToRemove.Add (state);
+                    continue;
+                }
+
+                ApplyFade (state);
+            }
+
+            for (int i = 0; i < statesToRemove.Count; i++) {
+                var state = statesToRemove[i];
+                RestoreOccluder (state);
+                occluders.Remove (state.renderer);
+            }
+        }
+
+        void RegisterOccluder (Renderer renderer) {
+            Material[] originals = renderer.sharedMaterials;
+            if (originals == null || originals.Length == 0)
+                return;
+
+            var state = new OccluderState {
+                renderer = renderer,
+                originalMaterials = originals,
+                sourceMaterial = originals[0],
+                fade = 1f,
+            };
+            state.fadeMaterials = new Material[originals.Length];
+            for (int i = 0; i < originals.Length; i++)
+                state.fadeMaterials[i] = fadeMaterial;
+
+            renderer.sharedMaterials = state.fadeMaterials;
+            occluders.Add (renderer, state);
+        }
+
+        void ApplyFade (OccluderState state) {
+            if (!state.renderer)
+                return;
+
+            Texture baseMap = null;
+            Color color = Color.white;
+            var source = state.sourceMaterial;
+            if (source) {
+                if (source.HasProperty ("_BaseMap"))
+                    baseMap = source.GetTexture ("_BaseMap");
+                if (!baseMap)
+                    baseMap = source.mainTexture;
+                color = source.HasProperty ("_BaseColor") ? source.GetColor ("_BaseColor") : source.color;
+            }
+
+            if (!baseMap)
+                baseMap = Texture2D.whiteTexture;
+
+            color.a *= state.fade;
+            fadeBlock.SetTexture ("_BaseMap", baseMap);
+            fadeBlock.SetColor ("_BaseColor", color);
+            state.renderer.SetPropertyBlock (fadeBlock);
+        }
+
+        void RecoverAll () {
+            foreach (var state in occluders.Values)
+                RestoreOccluder (state);
+            occluders.Clear ();
+        }
+
+        void RestoreOccluder (OccluderState state) {
+            if (!state.renderer)
+                return;
+
+            state.renderer.sharedMaterials = state.originalMaterials;
+            state.renderer.SetPropertyBlock (null);
         }
     }
 }
